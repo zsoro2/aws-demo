@@ -1,0 +1,19 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfplan
+tfplan
+crash.log
+
+# SSH key
+*.pem
+
+# App artifacts
+app.zip
+
+# Node
+app/node_modules/
+
+# Environment files
+app/.env
