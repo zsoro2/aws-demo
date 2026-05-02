@@ -22,6 +22,7 @@ const pool = new Pool({
   database: process.env.DB_NAME,
   user:     process.env.DB_USER,
   password: process.env.DB_PASSWORD,
+  ssl:      { rejectUnauthorized: false },
 });
 
 // ----------------------------------------
@@ -49,7 +50,7 @@ app.get('/instances', async (req, res) => {
     res.status(200).json(result.rows);
   } catch (err) {
     console.error('Database query failed:', err.message);
-    res.status(500).json({ error: 'Failed to fetch instances' });
+    res.status(500).json({ error: 'Failed to fetch instances' + err.message });
   }
 });
 

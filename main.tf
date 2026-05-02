@@ -538,6 +538,15 @@ resource "aws_launch_template" "app" {
     curl -fsSL https://rpm.nodesource.com/setup_20.x | bash -
     yum install -y nodejs
 
+    # Install CodeDeploy agent
+    yum install -y ruby wget
+    cd /home/ec2-user
+    wget https://aws-codedeploy-${var.aws_region}.s3.${var.aws_region}.amazonaws.com/latest/install
+    chmod +x ./install
+    ./install auto
+    systemctl start codedeploy-agent
+    systemctl enable codedeploy-agent
+
     mkdir -p /app
 
     # Terraform injects the real DB values here at apply time
@@ -747,4 +756,80 @@ resource "aws_iam_role_policy" "ec2_s3_access" {
       }
     ]
   })
+}
+
+# ============================================================
+# IAM ROLE FOR CODEDEPLOY
+# CodeDeploy needs its own IAM role to talk to EC2, ASG,
+# ALB and S3 during deployments.
+# ============================================================
+resource "aws_iam_role" "codedeploy_role" {
+  name = "${var.project_name}-codedeploy-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action    = "sts:AssumeRole"
+        Effect    = "Allow"
+        Principal = { Service = "codedeploy.amazonaws.com" }
+      }
+    ]
+  })
+
+  tags = {
+    Name    = "${var.project_name}-codedeploy-role"
+    Project = var.project_name
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "codedeploy_policy" {
+  role       = aws_iam_role.codedeploy_role.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSCodeDeployRole"
+}
+
+# ============================================================
+# CODEDEPLOY APPLICATION
+# ============================================================
+resource "aws_codedeploy_app" "main" {
+  name             = "${var.project_name}-app"
+  compute_platform = "Server"
+}
+
+# ============================================================
+# CODEDEPLOY DEPLOYMENT GROUP
+# Points at our ASG so it deploys to all instances.
+# IN_PLACE = deploy to existing instances one by one.
+# WITH_TRAFFIC_CONTROL = deregister from ALB during deploy
+# so users never hit an instance mid-deployment.
+# ============================================================
+resource "aws_codedeploy_deployment_group" "main" {
+  app_name              = aws_codedeploy_app.main.name
+  deployment_group_name = "${var.project_name}-deployment-group"
+  service_role_arn      = aws_iam_role.codedeploy_role.arn
+
+  autoscaling_groups = [aws_autoscaling_group.app.name]
+
+  deployment_config_name = "CodeDeployDefault.OneAtATime"
+
+  deployment_style {
+    deployment_type   = "IN_PLACE"
+    deployment_option = "WITH_TRAFFIC_CONTROL"
+  }
+
+  load_balancer_info {
+    target_group_info {
+      name = aws_lb_target_group.app.name
+    }
+  }
+
+  auto_rollback_configuration {
+    enabled = true
+    events  = ["DEPLOYMENT_FAILURE"]
+  }
+
+  tags = {
+    Name    = "${var.project_name}-deployment-group"
+    Project = var.project_name
+  }
 }
